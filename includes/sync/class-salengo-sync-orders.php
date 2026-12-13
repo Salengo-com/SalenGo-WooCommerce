@@ -53,7 +53,7 @@ class SalenGo_WC_Sync_Orders {
 
 		if ( in_array( $status, array( 'cancelled', 'refunded', 'failed' ), true ) ) {
 			if ( $document_id ) {
-				$this->api->document_action( $document_id, 'STATUS_VOID' );
+				$this->api->set_document_status( $document_id, 'VOID' );
 				$order->add_order_note( __( 'SalenGo document voided.', 'salengo-woocommerce' ) );
 				SalenGo_WC_Logger::info( "Order {$order_id}: SalenGo document {$document_id} voided" );
 			}
@@ -223,24 +223,71 @@ class SalenGo_WC_Sync_Orders {
 	/* ------------------------------------------------------------------ */
 
 	public function pull() {
+		$this->refresh_linked_statuses();
+
+		// New documents created in SalenGo since the plugin was activated (or since the last run).
+		$since = (int) get_option( 'salengo_wc_orders_since', (int) get_option( 'salengo_wc_activated_at', time() ) );
+		$api   = $this->api;
+		$type  = self::document_type();
+		$done  = SalenGo_WC_Pull::changes(
+			function ( $page ) use ( $api, $type, $since ) {
+				return $api->document_changes( $type, $since, $page, self::PULL_BATCH );
+			},
+			array( $this, 'pull_id' ),
+			'salengo_wc_orders_since',
+			'created_at'
+		);
+		if ( null !== $done ) {
+			return $done;
+		}
+
 		$start = max( 0, (int) get_option( 'salengo_wc_orders_cursor', 0 ) );
-		$rows  = $this->api->list_documents( self::document_type(), $start, self::PULL_BATCH );
+		$rows  = $this->api->list_documents( $type, $start, self::PULL_BATCH );
 
 		foreach ( $rows as $row ) {
 			$id = SalenGo_WC_API::row_id( $row );
-			if ( ! $id ) {
-				continue;
-			}
-			try {
-				$this->pull_one( $this->api->get_document( $id ) );
-			} catch ( Exception $e ) {
-				SalenGo_WC_Logger::error( "Pull of SalenGo document {$id} failed: " . $e->getMessage() );
+			if ( $id ) {
+				$this->pull_id( $id );
 			}
 		}
 
 		$next = count( $rows ) < self::PULL_BATCH ? 0 : $start + self::PULL_BATCH;
 		update_option( 'salengo_wc_orders_cursor', $next, false );
 		return 0 === $next;
+	}
+
+	public function pull_id( $id ) {
+		try {
+			$doc = $this->api->get_document( $id );
+			if ( is_array( $doc ) ) {
+				$this->pull_one( $doc );
+			}
+		} catch ( Exception $e ) {
+			SalenGo_WC_Logger::error( "Pull of SalenGo document {$id} failed: " . $e->getMessage() );
+		}
+	}
+
+	/**
+	 * SalenGo documents have no "updated" date, so the status of documents linked to open
+	 * WooCommerce orders is read one by one (at most 50 per run, oldest sync first).
+	 */
+	private function refresh_linked_statuses() {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT wc_id, salengo_id FROM ' . SalenGo_WC_Map::table() . ' WHERE entity = %s ORDER BY synced_at ASC LIMIT 50', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+				SalenGo_WC_Map::ORDER
+			)
+		);
+		foreach ( (array) $rows as $row ) {
+			// Touch the link first so the next run moves on to other orders.
+			SalenGo_WC_Map::link( SalenGo_WC_Map::ORDER, $row->wc_id, $row->salengo_id );
+			$order = wc_get_order( (int) $row->wc_id );
+			if ( ! $order || $order->has_status( array( 'cancelled', 'refunded', 'completed' ) ) ) {
+				continue;
+			}
+			$this->pull_id( $row->salengo_id );
+		}
 	}
 
 	public function pull_one( array $doc ) {

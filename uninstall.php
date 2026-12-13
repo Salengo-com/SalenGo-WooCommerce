@@ -28,6 +28,9 @@ foreach (
 		'salengo_wc_products_cursor',
 		'salengo_wc_customers_cursor',
 		'salengo_wc_orders_cursor',
+		'salengo_wc_products_since',
+		'salengo_wc_customers_since',
+		'salengo_wc_orders_since',
 	) as $option
 ) {
 	delete_option( $option );

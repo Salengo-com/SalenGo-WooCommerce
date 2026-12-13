@@ -16,9 +16,13 @@ class SalenGo_WC_API_Exception extends Exception {
 	/** @var int */
 	public $status;
 
-	public function __construct( $message, $status = 0 ) {
+	/** @var string */
+	public $body;
+
+	public function __construct( $message, $status = 0, $body = '' ) {
 		parent::__construct( $message );
 		$this->status = (int) $status;
+		$this->body   = (string) $body;
 	}
 }
 
@@ -87,7 +91,7 @@ class SalenGo_WC_API {
 		$data   = json_decode( $raw, true );
 
 		if ( $status < 200 || $status >= 300 ) {
-			throw new SalenGo_WC_API_Exception( "SalenGo API {$method} {$path} returned HTTP {$status}: " . substr( (string) $raw, 0, 500 ), $status );
+			throw new SalenGo_WC_API_Exception( "SalenGo API {$method} {$path} returned HTTP {$status}: " . substr( (string) $raw, 0, 500 ), $status, (string) $raw );
 		}
 
 		return null === $data ? $raw : $data;
@@ -108,7 +112,11 @@ class SalenGo_WC_API {
 	}
 
 	/**
-	 * Calls an endpoint that may not exist yet. Returns null when SalenGo answers 404/405.
+	 * Calls an endpoint that may not exist yet.
+	 *
+	 * Returns the decoded answer; false when the endpoint exists but answered "record not found"
+	 * (404 with a JSON problem body); null when the endpoint does not exist on this SalenGo server
+	 * (404/405 with no body), which is remembered for a day.
 	 */
 	private function optional( $key, $method, $path, array $query = array(), $body = null ) {
 		$flag = 'salengo_wc_missing_' . $key;
@@ -118,6 +126,9 @@ class SalenGo_WC_API {
 		try {
 			return $this->request( $method, $path, $query, $body );
 		} catch ( SalenGo_WC_API_Exception $e ) {
+			if ( 404 === $e->status && '' !== trim( $e->body ) ) {
+				return false;
+			}
 			if ( in_array( $e->status, array( 404, 405 ), true ) ) {
 				set_transient( $flag, 1, DAY_IN_SECONDS );
 				return null;
@@ -163,7 +174,7 @@ class SalenGo_WC_API {
 	/**
 	 * One page of products: [ 'total' => int, 'items' => [ [ 'id' => guid, 'text' => ... ], ... ] ].
 	 */
-	public function search_products( $query = '', $page = 1, $pagesize = 50, $updated_since = null ) {
+	public function search_products( $query = '', $page = 1, $pagesize = 50 ) {
 		$params = array(
 			'type'           => 'PRODUCT',
 			'query'          => $query,
@@ -172,10 +183,6 @@ class SalenGo_WC_API {
 			'include_bundle' => false,
 			'visibility'     => 'EVERYWHERE',
 		);
-		if ( $updated_since ) {
-			// OPTIONAL: ignored by SalenGo until the updated_since filter ships.
-			$params['updated_since'] = gmdate( 'c', $updated_since );
-		}
 		return $this->request( 'GET', 'api/Catalog/products', $params );
 	}
 
@@ -189,6 +196,9 @@ class SalenGo_WC_API {
 		$found = $this->optional( 'product_by_reference', 'GET', 'api/Catalog/product/by-reference', array( 'reference' => $reference ) );
 		if ( is_array( $found ) && ! empty( $found['item_id'] ) ) {
 			return $found;
+		}
+		if ( false === $found ) {
+			return null;
 		}
 
 		// Fallback: is the reference used at all? Then search and compare.
@@ -222,19 +232,49 @@ class SalenGo_WC_API {
 		return null;
 	}
 
+	/** Sets the physical stock to an absolute quantity (SalenGo logs the difference as a movement). */
 	public function set_stock_level( $product_id, $quantity, $reason = 'WooCommerce' ) {
 		return null !== $this->optional(
 			'stock',
 			'POST',
-			'api/Stock/movement',
+			'api/Stock/level',
 			array(),
 			array(
 				'product_id' => $product_id,
-				'quantity'   => (float) $quantity,
-				'absolute'   => true,
-				'reason'     => $reason,
+				'quantity'   => max( 0, (float) $quantity ),
+				'notes'      => $reason,
 			)
 		);
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Change lists (OPTIONAL): { total, page, pagesize, items: [ { id, updated_at, ... } ] } */
+	/* ------------------------------------------------------------------ */
+
+	/** Products changed since a timestamp, or null when SalenGo does not offer the endpoint. */
+	public function product_changes( $since, $page = 1, $pagesize = 100 ) {
+		return $this->optional( 'changes_products', 'GET', 'api/Catalog/products/sync', self::change_query( 'updated_since', $since, $page, $pagesize ) );
+	}
+
+	public function client_changes( $since, $page = 1, $pagesize = 100 ) {
+		return $this->optional( 'changes_clients', 'GET', 'api/Client/sync', self::change_query( 'updated_since', $since, $page, $pagesize ) );
+	}
+
+	public function document_changes( $type, $since, $page = 1, $pagesize = 100 ) {
+		$query         = self::change_query( 'created_since', $since, $page, $pagesize );
+		$query['type'] = $type;
+		return $this->optional( 'changes_documents', 'GET', 'api/Document/sync', $query );
+	}
+
+	private static function change_query( $key, $since, $page, $pagesize ) {
+		$query = array(
+			'page'     => $page,
+			'pagesize' => $pagesize,
+		);
+		if ( $since ) {
+			$query[ $key ] = gmdate( 'Y-m-d\TH:i:s\Z', $since );
+		}
+		return $query;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -280,7 +320,7 @@ class SalenGo_WC_API {
 		return isset( $result['id'] ) ? $result['id'] : $address_id;
 	}
 
-	/** One page of clients: [ 'total' => int, 'items' => [...] ]. */
+	/** One page of clients (SalenGo returns 30 per page): [ 'items' => [...] ]. */
 	public function search_clients( $query = '', $page = 1 ) {
 		return $this->request(
 			'GET',
@@ -294,15 +334,24 @@ class SalenGo_WC_API {
 
 	/** Finds a client by its External_Reference_Id, then by e-mail. */
 	public function find_client( $external_reference_id, $email ) {
-		$found = $this->optional( 'client_by_external', 'GET', 'api/Client/by-external', array( 'external_reference_id' => $external_reference_id ) );
-		if ( is_array( $found ) && ! empty( $found['client_id'] ) ) {
-			return $found;
+		$endpoints = false;
+		if ( $external_reference_id ) {
+			$found = $this->optional( 'client_by_external', 'GET', 'api/Client/by-external', array( 'external_reference_id' => $external_reference_id ) );
+			if ( is_array( $found ) && ! empty( $found['client_id'] ) ) {
+				return $found;
+			}
+			$endpoints = null !== $found;
 		}
 		if ( $email ) {
 			$found = $this->optional( 'client_by_email', 'GET', 'api/Client/by-email', array( 'email' => $email ) );
 			if ( is_array( $found ) && ! empty( $found['client_id'] ) ) {
 				return $found;
 			}
+			if ( null !== $found ) {
+				return null; // The lookup exists and found nobody.
+			}
+		} elseif ( $endpoints ) {
+			return null;
 		}
 
 		// Fallback: search the client list and compare.
@@ -345,7 +394,7 @@ class SalenGo_WC_API {
 	/**
 	 * One page of documents of a type (DataTables request). Returns the "Data" rows.
 	 */
-	public function list_documents( $type, $start = 0, $length = 50, $updated_since = null ) {
+	public function list_documents( $type, $start = 0, $length = 50 ) {
 		$body = array(
 			'Draw'                     => 1,
 			'Start'                    => $start,
@@ -353,15 +402,32 @@ class SalenGo_WC_API {
 			'document_type'            => $type,
 			'include_shipping_details' => true,
 		);
-		if ( $updated_since ) {
-			// OPTIONAL: ignored by SalenGo until the updated_since filter ships.
-			$body['AdditionalValues'] = array( 'updated_since' => gmdate( 'c', $updated_since ) );
-		}
 		$result = $this->request( 'POST', 'api/Document/list', array(), $body );
 		return isset( $result['Data'] ) ? (array) $result['Data'] : ( isset( $result['data'] ) ? (array) $result['data'] : array() );
 	}
 
-	/** Runs a document action, e.g. "STATUS_CANCELED". */
+	/** Sets one document's status, e.g. "VOID". */
+	public function set_document_status( $document_id, $status ) {
+		$result = $this->optional(
+			'document_status',
+			'PATCH',
+			'api/Document/status',
+			array(),
+			array(
+				'document_id' => $document_id,
+				'status'      => $status,
+			)
+		);
+		if ( null !== $result ) {
+			if ( is_array( $result ) && empty( $result['r'] ) ) {
+				throw new SalenGo_WC_API_Exception( "SalenGo refused status {$status} for document {$document_id}" );
+			}
+			return $result;
+		}
+		return $this->document_action( $document_id, 'STATUS_' . $status );
+	}
+
+	/** Runs a document list action, e.g. "STATUS_VOID". */
 	public function document_action( $document_id, $command ) {
 		return $this->write(
 			'POST',

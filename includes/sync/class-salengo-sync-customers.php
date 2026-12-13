@@ -10,7 +10,10 @@ defined( 'ABSPATH' ) || exit;
 
 class SalenGo_WC_Sync_Customers {
 
-	const PULL_BATCH = 50;
+	/** Page size of api/Client/list/clients (fixed by SalenGo). */
+	const LIST_PAGE = 30;
+
+	const PULL_BATCH = 100;
 
 	/** @var SalenGo_WC_API */
 	private $api;
@@ -215,25 +218,44 @@ class SalenGo_WC_Sync_Customers {
 	 * It never creates WordPress user accounts: shoppers create their own accounts.
 	 */
 	public function pull() {
+		$since = (int) get_option( 'salengo_wc_customers_since', 0 );
+		$api   = $this->api;
+		$done  = SalenGo_WC_Pull::changes(
+			function ( $page ) use ( $api, $since ) {
+				return $api->client_changes( $since, $page, self::PULL_BATCH );
+			},
+			array( $this, 'pull_id' ),
+			'salengo_wc_customers_since'
+		);
+		if ( null !== $done ) {
+			return $done;
+		}
+
 		$page   = max( 1, (int) get_option( 'salengo_wc_customers_cursor', 1 ) );
 		$result = $this->api->search_clients( '', $page );
 		$rows   = SalenGo_WC_API::items( $result );
 
 		foreach ( $rows as $row ) {
 			$id = SalenGo_WC_API::row_id( $row );
-			if ( ! $id ) {
-				continue;
-			}
-			try {
-				$this->pull_one( $this->api->get_client( $id ) );
-			} catch ( Exception $e ) {
-				SalenGo_WC_Logger::error( "Pull of SalenGo client {$id} failed: " . $e->getMessage() );
+			if ( $id ) {
+				$this->pull_id( $id );
 			}
 		}
 
-		$next = count( $rows ) < self::PULL_BATCH ? 1 : $page + 1;
+		$next = count( $rows ) < self::LIST_PAGE ? 1 : $page + 1;
 		update_option( 'salengo_wc_customers_cursor', $next, false );
 		return 1 === $next;
+	}
+
+	public function pull_id( $id ) {
+		try {
+			$client = $this->api->get_client( $id );
+			if ( is_array( $client ) ) {
+				$this->pull_one( $client );
+			}
+		} catch ( Exception $e ) {
+			SalenGo_WC_Logger::error( "Pull of SalenGo client {$id} failed: " . $e->getMessage() );
+		}
 	}
 
 	public function pull_one( array $client ) {

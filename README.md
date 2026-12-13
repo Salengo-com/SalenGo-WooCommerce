@@ -30,7 +30,7 @@ Each entity can be set to *Both ways*, *WooCommerce to SalenGo only*, *SalenGo t
 
 ## SalenGo API gaps
 
-Some calls the sync needs are not in the SalenGo API yet. The plugin already calls them, remembers a 404 for a day and falls back to what exists today. See [docs/API-GAPS.md](docs/API-GAPS.md).
+The sync uses the endpoints added in [SalenGo-2025#10](https://github.com/Salengo-com/SalenGo-2025/pull/10) (stock, lookups, change lists). On a SalenGo server without them, it falls back to slower calls. See [docs/API-GAPS.md](docs/API-GAPS.md).
 
 ## Files
 
@@ -41,6 +41,7 @@ includes/class-salengo-api.php                SalenGo REST client (X-API-KEY)
 includes/class-salengo-map.php                WooCommerce ↔ SalenGo link table
 includes/class-salengo-settings.php           WooCommerce > Settings > SalenGo
 includes/class-salengo-scheduler.php          Action Scheduler jobs (push, recurring pull)
+includes/class-salengo-pull.php               Reads SalenGo change lists from the last sync date
 includes/sync/class-salengo-sync-products.php
 includes/sync/class-salengo-sync-customers.php
 includes/sync/class-salengo-sync-orders.php

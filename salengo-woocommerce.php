@@ -25,6 +25,7 @@ require_once SALENGO_WC_DIR . 'includes/class-salengo-logger.php';
 require_once SALENGO_WC_DIR . 'includes/class-salengo-api.php';
 require_once SALENGO_WC_DIR . 'includes/class-salengo-map.php';
 require_once SALENGO_WC_DIR . 'includes/class-salengo-settings.php';
+require_once SALENGO_WC_DIR . 'includes/class-salengo-pull.php';
 require_once SALENGO_WC_DIR . 'includes/sync/class-salengo-sync-products.php';
 require_once SALENGO_WC_DIR . 'includes/sync/class-salengo-sync-customers.php';
 require_once SALENGO_WC_DIR . 'includes/sync/class-salengo-sync-orders.php';

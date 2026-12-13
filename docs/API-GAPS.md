@@ -1,15 +1,25 @@
-# SalenGo API calls missing for the sync
+# SalenGo API calls used by the sync
 
-Checked against `Salengo-com/SalenGo-2025` (controllers under `Controllers/API`).
+The calls the sync was missing are added in [SalenGo-2025#10](https://github.com/Salengo-com/SalenGo-2025/pull/10). Until that is deployed, the plugin detects a missing endpoint (404 with no body), remembers it for a day and uses the fallback.
 
-| # | Priority | Missing call | Why | Plugin behaviour until it exists |
-| --- | --- | --- | --- | --- |
-| 1 | Blocking | `POST /api/Stock/movement` (and `GET /api/Stock/level`). All actions in `StockController` are `private`, so no HTTP route exists. | Push WooCommerce stock to SalenGo | Stock is read from `GET /api/Catalog/product` (`stock.stock_level`) but not written |
-| 2 | Blocking | `GET /api/Catalog/product/by-reference?reference=` | Find a product by SKU on first sync | Checks `product/reference_available`, then searches `GET /api/Catalog/products?query=` and reads each hit |
-| 3 | Blocking | `GET /api/Client/by-external?external_reference_id=` and `GET /api/Client/by-email?email=` | Match a WooCommerce customer to an existing client | Searches `GET /api/Client/list/clients?query=<email>` and reads each hit |
-| 4 | High | `updated_since` filter on `GET /api/Catalog/products`, `GET /api/Client/list/clients`, `POST /api/Document/list` | Pull only changes | Walks the full lists in batches and skips unchanged records by hash |
-| 5 | High | Outbound webhooks (`/api/Webhook/subscriptions`, events `product.*`, `client.*`, `document.*`) | Real-time SalenGo → WooCommerce | Recurring pull (default 15 min) |
-| 6 | Medium | `external_reference_id` on catalog items and documents, with lookup | Robust links when SKU/order number change | Order number stored in `general.ponumber`, `general.source = "woocommerce"` |
-| 7 | Medium | `PATCH /api/Document/status` for one document | Mirror order status | `POST /api/Document/list/action` with `STATUS_VOID` and one id |
+| Need | New endpoint (SalenGo-2025#10) | Fallback on older SalenGo servers |
+| --- | --- | --- |
+| Read stock | `GET api/Stock/level?product_id=` | `stock.stock_level` from `GET api/Catalog/product` |
+| Write stock | `POST api/Stock/level` `{ product_id, quantity, notes }` (absolute quantity) | Stock is not written |
+| Product by SKU | `GET api/Catalog/product/by-reference?reference=` | `product/reference_available`, then search `GET api/Catalog/products?query=` |
+| Client by Woo ID | `GET api/Client/by-external?external_reference_id=wc:<id>` | — |
+| Client by e-mail | `GET api/Client/by-email?email=` | Search `GET api/Client/list/clients` (it does not search e-mails, so matches are rare) |
+| Changed products | `GET api/Catalog/products/sync?updated_since=` | Walk the whole catalog, 100 per run |
+| Changed clients | `GET api/Client/sync?updated_since=` | Walk all clients, 30 per run |
+| New documents | `GET api/Document/sync?type=&created_since=` | Walk `POST api/Document/list` |
+| Void a document | `PATCH api/Document/status` `{ document_id, status }` | `POST api/Document/list/action` `STATUS_VOID` |
 
-Also to check on the SalenGo side: `POST /api/Document/create` refuses issue dates in the past when the company setting forbids it, and invoices for clients flagged "end of month billing" return `validation_required`. The plugin leaves `dateissue` empty (today) for that reason.
+## Still missing
+
+| Need | Why it is not in #10 | Plugin behaviour |
+| --- | --- | --- |
+| Outbound webhooks (`product.*`, `client.*`, `document.*`) | Needs a subscriptions table and a dispatcher | Recurring pull (default every 15 min) |
+| `external_reference_id` on products and documents | Needs a schema change | SKU for products; `general.ponumber` + `general.source = "woocommerce"` for documents |
+| `updated_at` on `dbo.Documents` | Needs a schema change | Status of linked documents is re-read one by one (50 per run) |
+
+Also on the SalenGo side: `POST api/Document/create` refuses issue dates in the past when the company setting forbids it, and invoices for clients flagged "end of month billing" return `validation_required`. The plugin leaves `dateissue` empty (today) for that reason.

@@ -140,23 +140,31 @@ class SalenGo_WC_Sync_Products {
 	/* ------------------------------------------------------------------ */
 
 	/**
-	 * Pulls one batch of SalenGo products. Keeps a page cursor between runs so a large
-	 * catalog is walked over several runs instead of one long request.
+	 * Pulls SalenGo products changed since the last run (change-list endpoint), or walks the
+	 * whole catalog one batch per run on SalenGo servers without it.
 	 */
-	public function pull( $since = null ) {
+	public function pull() {
+		$since = (int) get_option( 'salengo_wc_products_since', 0 );
+		$api   = $this->api;
+		$done  = SalenGo_WC_Pull::changes(
+			function ( $page ) use ( $api, $since ) {
+				return $api->product_changes( $since, $page, self::PULL_BATCH );
+			},
+			array( $this, 'pull_id' ),
+			'salengo_wc_products_since'
+		);
+		if ( null !== $done ) {
+			return $done;
+		}
+
 		$page   = max( 1, (int) get_option( 'salengo_wc_products_cursor', 1 ) );
-		$result = $this->api->search_products( '', $page, self::PULL_BATCH, $since );
+		$result = $this->api->search_products( '', $page, self::PULL_BATCH );
 		$rows   = SalenGo_WC_API::items( $result );
 
 		foreach ( $rows as $row ) {
 			$id = SalenGo_WC_API::row_id( $row );
-			if ( ! $id ) {
-				continue;
-			}
-			try {
-				$this->pull_one( $this->api->get_product( $id ) );
-			} catch ( Exception $e ) {
-				SalenGo_WC_Logger::error( "Pull of SalenGo product {$id} failed: " . $e->getMessage() );
+			if ( $id ) {
+				$this->pull_id( $id );
 			}
 		}
 
@@ -165,8 +173,16 @@ class SalenGo_WC_Sync_Products {
 		return 1 === $next; // True when the whole catalog has been walked.
 	}
 
-	public function pull_one( array $item ) {
-		if ( empty( $item['item_id'] ) || ! empty( $item['is_bundle'] ) ) {
+	public function pull_id( $id ) {
+		try {
+			$this->pull_one( $this->api->get_product( $id ) );
+		} catch ( Exception $e ) {
+			SalenGo_WC_Logger::error( "Pull of SalenGo product {$id} failed: " . $e->getMessage() );
+		}
+	}
+
+	public function pull_one( $item ) {
+		if ( ! is_array( $item ) || empty( $item['item_id'] ) || ! empty( $item['is_bundle'] ) ) {
 			return;
 		}
 
