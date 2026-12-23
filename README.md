@@ -7,7 +7,7 @@ WordPress plugin that syncs **products, customers and orders** between WooCommer
 1. Copy this folder to `wp-content/plugins/salengo-woocommerce` (or zip it and upload it under Plugins > Add New).
 2. Activate it. WooCommerce 8.0+ and PHP 7.4+ are required. HPOS is supported.
 3. In SalenGo, create an API key (Settings > API keys).
-4. In WordPress, go to **WooCommerce > Settings > SalenGo**, paste the API key, keep the API URL `https://dashboard.salengo.com`, save, then click **Test connection**.
+4. In WordPress, go to **WooCommerce > Settings > SalenGo**, paste the API key, keep the API URL `https://api.salengo.com`, save, then click **Test connection**.
 5. Click **Run full sync now** for the first sync.
 
 ## What syncs

@@ -28,7 +28,7 @@ class SalenGo_WC_API_Exception extends Exception {
 
 class SalenGo_WC_API {
 
-	const DEFAULT_URL = 'https://dashboard.salengo.com';
+	const DEFAULT_URL = 'https://api.salengo.com';
 
 	/** @var string */
 	private $base_url;
